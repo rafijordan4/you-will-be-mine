@@ -1,4 +1,3 @@
-
 pluginManagement {
     repositories {
         google()
@@ -23,4 +22,3 @@ dependencyResolutionManagement {
 
 rootProject.name = "YouWillBeMine"
 include(":app")
-

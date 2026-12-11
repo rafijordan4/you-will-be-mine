@@ -2,239 +2,190 @@ package com.youwillbemine.game
 
 import android.app.Activity
 import android.os.Bundle
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.RectF
+import android.graphics.Typeface
 import android.view.MotionEvent
 import android.view.View
 import android.view.Window
 import android.view.WindowManager
-import android.animation.ValueAnimator
-import android.view.animation.DecelerateInterpolator
 import java.io.File
 
 class MainActivity : Activity() {
+    private lateinit var gameView: GameMenuView
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        requestedOrientation = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
+        requestWindowFeature(Window.FEATURE_NO_TITLE)
         window.setFlags(
             WindowManager.LayoutParams.FLAG_FULLSCREEN,
             WindowManager.LayoutParams.FLAG_FULLSCREEN
         )
-        window.statusBarColor = Color.BLACK
-        window.navigationBarColor = Color.BLACK
-        setContentView(GameMenuView(this) { finishAffinity() })
+        gameView = GameMenuView()
+        setContentView(gameView)
     }
-}
 
-private class GameMenuView(
-    context: android.content.Context,
-    private val quitApp: () -> Unit
-) : View(context) {
-    private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
-    private val buttons = mutableListOf<Pair<RectF, String>>()
-    private var page = "menu"
-    private var transition = false
-    private var transitionAlpha = 0f
-    private var pressedButton = -1
-    private var pressScale = 1f
-    private var pageAfterTransition = ""
-    private val saveFile = File(context.filesDir, "savegame.json")
+    private inner class GameMenuView : View(this@MainActivity) {
+        private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+        private val character: Bitmap = BitmapFactory.decodeResource(resources, R.drawable.character)
+        private val logo: Bitmap = BitmapFactory.decodeResource(resources, R.drawable.game_logo)
+        private val saveFile = File(filesDir, "savegame.json")
 
-    private fun hasSave() = saveFile.exists()
+        private var page = Page.MENU
+        private var pressed = -1
+        private var pressScale = 1f
+        private var transitionAlpha = 0f
+        private var transitioning = false
+        private var transitionTarget = Page.MENU
+        private var transitionStart = 0L
+        private val buttons = mutableListOf<RectF>()
 
-    override fun onDraw(canvas: Canvas) {
-        super.onDraw(canvas)
-        val w = width.toFloat()
-        val h = height.toFloat()
+        private enum class Page { MENU, SETTING, GAME }
 
-        if (page == "menu") drawMenu(canvas, w, h)
-        else drawPlaceholderPage(canvas, w, h)
+        override fun onDraw(canvas: Canvas) {
+            super.onDraw(canvas)
+            val w = width.toFloat()
+            val h = height.toFloat()
+            if (w <= 0f || h <= 0f) return
 
-        if (transition) {
-            paint.color = Color.argb((transitionAlpha * 255).toInt(), 0, 0, 0)
-            canvas.drawRect(0f, 0f, w, h, paint)
+            canvas.drawColor(Color.rgb(12, 12, 14))
+            paint.style = Paint.Style.STROKE
+            paint.strokeWidth = 2f
+            paint.color = Color.WHITE
+            canvas.drawRoundRect(RectF(w*0.025f,h*0.045f,w*0.975f,h*0.955f),24f,24f,paint)
+            paint.style = Paint.Style.FILL
+
+            buttons.clear()
+            when (page) {
+                Page.MENU -> drawMenu(canvas,w,h)
+                Page.SETTING -> drawPlaceholder(canvas,w,h,"SETTING")
+                Page.GAME -> drawPlaceholder(canvas,w,h,"GAME")
+            }
+
+            if (transitioning) {
+                val elapsed = System.currentTimeMillis() - transitionStart
+                val half = 500L
+                transitionAlpha = if (elapsed < half) elapsed / half.toFloat()
+                    else (1f - (elapsed-half) / half.toFloat()).coerceIn(0f,1f)
+                if (elapsed >= 1000L) {
+                    transitioning = false
+                    transitionAlpha = 0f
+                } else {
+                    paint.color = Color.BLACK
+                    canvas.drawRect(0f,0f,w,h,paint)
+                    paint.color = Color.BLACK
+                    paint.alpha = (transitionAlpha*255).toInt()
+                    canvas.drawRect(0f,0f,w,h,paint)
+                    paint.alpha = 255
+                    postInvalidateOnAnimation()
+                }
+            }
         }
-    }
 
-    private fun drawMenu(canvas: Canvas, w: Float, h: Float) {
-        // Temporary monochrome background. Replace with the generated school artwork later.
-        paint.shader = android.graphics.LinearGradient(
-            0f, 0f, w, h,
-            intArrayOf(Color.rgb(248, 248, 246), Color.rgb(220, 220, 218)),
-            null, android.graphics.Shader.TileMode.CLAMP
-        )
-        canvas.drawRect(0f, 0f, w, h, paint)
-        paint.shader = null
+        private fun drawMenu(c: Canvas,w: Float,h: Float) {
+            // Logo at upper left/center
+            val logoRect = fitRect(logo, w*0.04f, h*0.05f, w*0.55f, h*0.42f)
+            paint.alpha = 255
+            c.drawBitmap(logo,null,logoRect,paint)
 
-        // Simple manga-style frame lines.
-        paint.color = Color.BLACK
-        paint.style = Paint.Style.STROKE
-        paint.strokeWidth = 3f
-        canvas.drawRect(12f, 12f, w - 12f, h - 12f, paint)
-        paint.style = Paint.Style.FILL
+            // Main character artwork on the right
+            val charRect = fitRect(character, w*0.40f, h*0.03f, w*0.54f, h*0.94f)
+            c.drawBitmap(character,null,charRect,paint)
 
-        // Title area.
-        paint.color = Color.BLACK
-        paint.textAlign = Paint.Align.LEFT
-        paint.typeface = android.graphics.Typeface.create("sans-serif-condensed", android.graphics.Typeface.BOLD)
-        paint.textSize = h * 0.105f
-        canvas.drawText("YOU WILL BE MINE", w * 0.075f, h * 0.23f, paint)
+            val labels = arrayOf(if (saveFile.exists()) "PLAY GAME" else "MULAI GAME", "SETTING", "QUIT GAME")
+            val bx = w*0.08f
+            val bw = w*0.42f
+            val bh = h*0.14f
+            val gap = h*0.045f
+            val startY = h*0.47f
+            for (i in labels.indices) {
+                val r = RectF(bx,startY+i*(bh+gap),bx+bw,startY+i*(bh+gap)+bh)
+                buttons.add(r)
+                drawButton(c,r,labels[i],i==pressed)
+            }
+        }
 
-        paint.textSize = h * 0.027f
-        paint.typeface = android.graphics.Typeface.create("sans-serif", android.graphics.Typeface.NORMAL)
-        canvas.drawText("AN ORIGINAL STORY", w * 0.08f, h * 0.285f, paint)
+        private fun drawPlaceholder(c: Canvas,w: Float,h: Float,title: String) {
+            paint.color = Color.WHITE
+            paint.textAlign = Paint.Align.CENTER
+            paint.typeface = Typeface.create("sans-serif-black",Typeface.BOLD)
+            paint.textSize = h*0.12f
+            c.drawText(title,w/2f,h*0.35f,paint)
+            val back = RectF(w*0.72f,h*0.78f,w*0.94f,h*0.91f)
+            buttons.add(back)
+            drawButton(c,back,"KEMBALI",pressed==0)
+        }
 
-        // Character placeholder on the right, intentionally temporary.
-        val cx = w * 0.76f
-        val cy = h * 0.57f
-        paint.color = Color.rgb(238, 238, 236)
-        canvas.drawOval(cx - w * 0.13f, cy - h * 0.31f, cx + w * 0.13f, cy + h * 0.31f, paint)
-        paint.color = Color.BLACK
-        paint.style = Paint.Style.STROKE
-        paint.strokeWidth = 3f
-        canvas.drawOval(cx - w * 0.13f, cy - h * 0.31f, cx + w * 0.13f, cy + h * 0.31f, paint)
-        paint.style = Paint.Style.FILL
-        paint.textAlign = Paint.Align.CENTER
-        paint.textSize = h * 0.035f
-        canvas.drawText("CHARACTER ART", cx, h * 0.94f, paint)
-
-        buttons.clear()
-        val left = w * 0.08f
-        val bw = w * 0.34f
-        val bh = h * 0.105f
-        val gap = h * 0.035f
-        val firstY = h * 0.39f
-        val labels = listOf(if (hasSave()) "PLAY GAME" else "MULAI GAME", "SETTING", "QUIT GAME")
-        labels.forEachIndexed { index, label ->
-            val top = firstY + index * (bh + gap)
-            val rect = RectF(left, top, left + bw, top + bh)
-            buttons.add(rect to label)
-            val scale = if (pressedButton == index) pressScale else 1f
-            val save = canvas.save()
-            canvas.scale(scale, scale, rect.centerX(), rect.centerY())
-            paint.color = if (pressedButton == index) Color.BLACK else Color.WHITE
-            canvas.drawRoundRect(rect, 12f, 12f, paint)
+        private fun drawButton(c: Canvas,r: RectF,label: String,isPressed: Boolean) {
+            val scale = if (isPressed) 0.94f else 1f
+            val cx=r.centerX(); val cy=r.centerY()
+            val rr=RectF(cx-r.width()*scale/2f,cy-r.height()*scale/2f,
+                cx+r.width()*scale/2f,cy+r.height()*scale/2f)
+            paint.color = Color.WHITE
+            paint.style = Paint.Style.FILL
+            c.drawRoundRect(rr,18f,18f,paint)
             paint.color = Color.BLACK
             paint.style = Paint.Style.STROKE
             paint.strokeWidth = 3f
-            canvas.drawRoundRect(rect, 12f, 12f, paint)
+            c.drawRoundRect(rr,18f,18f,paint)
             paint.style = Paint.Style.FILL
+            paint.color = Color.BLACK
             paint.textAlign = Paint.Align.CENTER
-            paint.typeface = android.graphics.Typeface.create("sans-serif", android.graphics.Typeface.BOLD)
-            paint.textSize = h * 0.038f
-            paint.color = if (pressedButton == index) Color.WHITE else Color.BLACK
-            canvas.drawText(label, rect.centerX(), rect.centerY() + h * 0.013f, paint)
-            canvas.restoreToCount(save)
+            paint.typeface = Typeface.create("sans-serif",Typeface.BOLD)
+            paint.textSize = rr.height()*0.34f
+            c.drawText(label,rr.centerX(),rr.centerY()- (paint.ascent()+paint.descent())/2f,paint)
         }
-    }
 
-    private fun drawPlaceholderPage(canvas: Canvas, w: Float, h: Float) {
-        canvas.drawColor(Color.BLACK)
-        paint.color = Color.WHITE
-        paint.textAlign = Paint.Align.CENTER
-        paint.typeface = android.graphics.Typeface.create("sans-serif", android.graphics.Typeface.BOLD)
-        paint.textSize = h * 0.065f
-        val heading = when (page) {
-            "game" -> "GAME SCREEN - COMING SOON"
-            "settings" -> "SETTINGS - COMING SOON"
-            else -> ""
+        private fun fitRect(bitmap: Bitmap,left: Float,top: Float,maxW: Float,maxH: Float): RectF {
+            val scale=minOf(maxW/bitmap.width,maxH/bitmap.height)
+            val bw=bitmap.width*scale; val bh=bitmap.height*scale
+            return RectF(left+(maxW-bw)/2f,top+(maxH-bh)/2f,left+(maxW+bw)/2f,top+(maxH+bh)/2f)
         }
-        canvas.drawText(heading, w / 2f, h / 2f, paint)
 
-        val back = RectF(w - w * 0.19f, h - h * 0.16f, w - w * 0.045f, h - h * 0.055f)
-        paint.color = Color.WHITE
-        canvas.drawRoundRect(back, 10f, 10f, paint)
-        paint.color = Color.BLACK
-        paint.textSize = h * 0.035f
-        canvas.drawText("KEMBALI", back.centerX(), back.centerY() + h * 0.012f, paint)
-        buttons.clear()
-        buttons.add(back to "BACK")
-    }
-
-    private fun startTransition(destination: String) {
-        if (transition) return
-        transition = true
-        pageAfterTransition = destination
-        ValueAnimator.ofFloat(0f, 1f).apply {
-            duration = 1000L
-            interpolator = DecelerateInterpolator()
-            addUpdateListener {
-                transitionAlpha = it.animatedValue as Float
-                invalidate()
-            }
-            start()
-        }
-        postDelayed({
-            when (pageAfterTransition) {
-                "quit" -> quitApp()
-                "game" -> {
-                    if (!hasSave()) {
-                        saveFile.writeText("""{"started":true,"version":1}""")
-                    }
-                    page = "game"
-                }
-                "settings" -> page = "settings"
-                "menu" -> page = "menu"
-            }
-            transitionAlpha = 1f
-            invalidate()
-            ValueAnimator.ofFloat(1f, 0f).apply {
-                duration = 180L
-                addUpdateListener {
-                    transitionAlpha = it.animatedValue as Float
+        override fun onTouchEvent(event: MotionEvent): Boolean {
+            val x=event.x; val y=event.y
+            when(event.action) {
+                MotionEvent.ACTION_DOWN -> {
+                    pressed=buttons.indexOfFirst { it.contains(x,y) }
                     invalidate()
-                    if (it.animatedFraction >= 1f) transition = false
+                    return true
                 }
-                start()
+                MotionEvent.ACTION_UP -> {
+                    val hit=buttons.indexOfFirst { it.contains(x,y) }
+                    val was=pressed
+                    pressed=-1
+                    invalidate()
+                    if (hit>=0 && hit==was) handleButton(hit)
+                    return true
+                }
+                MotionEvent.ACTION_CANCEL -> { pressed=-1; invalidate(); return true }
             }
-        }, 1000L)
-    }
+            return true
+        }
 
-    override fun onTouchEvent(event: MotionEvent): Boolean {
-        when (event.action) {
-            MotionEvent.ACTION_DOWN -> {
-                pressedButton = buttons.indexOfFirst { it.first.contains(event.x, event.y) }
-                if (pressedButton >= 0) {
-                    ValueAnimator.ofFloat(1f, 0.95f).apply {
-                        duration = 90L
-                        addUpdateListener { pressScale = it.animatedValue as Float; invalidate() }
-                        start()
+        private fun handleButton(index: Int) {
+            when(page) {
+                Page.MENU -> when(index) {
+                    0 -> {
+                        if (!saveFile.exists()) saveFile.writeText("{\"created\":true}")
+                        transitionTo(Page.GAME)
                     }
+                    1 -> transitionTo(Page.SETTING)
+                    2 -> finish()
                 }
-                return true
-            }
-            MotionEvent.ACTION_UP -> {
-                val index = pressedButton
-                val hit = index >= 0 && buttons.getOrNull(index)?.first?.contains(event.x, event.y) == true
-                pressedButton = -1
-                ValueAnimator.ofFloat(0.95f, 1f).apply {
-                    duration = 120L
-                    addUpdateListener { pressScale = it.animatedValue as Float; invalidate() }
-                    start()
-                }
-                if (hit && !transition) {
-                    if (page == "menu") {
-                        when (index) {
-                            0 -> startTransition("game")
-                            1 -> startTransition("settings")
-                            2 -> startTransition("quit")
-                        }
-                    } else if (index == 0) {
-                        startTransition("menu")
-                    }
-                }
-                invalidate()
-                return true
-            }
-            MotionEvent.ACTION_CANCEL -> {
-                pressedButton = -1
-                pressScale = 1f
-                invalidate()
-                return true
+                Page.SETTING, Page.GAME -> if (index==0) transitionTo(Page.MENU)
             }
         }
-        return true
+
+        private fun transitionTo(target: Page) {
+            page=target
+            transitioning=true
+            transitionStart=System.currentTimeMillis()
+            invalidate()
+        }
     }
 }
