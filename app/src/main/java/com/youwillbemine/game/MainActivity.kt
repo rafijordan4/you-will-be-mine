@@ -29,6 +29,8 @@ class MainActivity : Activity() {
         setContentView(gameView)
     }
 
+    private enum class Page { MENU, SETTING, GAME }
+
     private inner class GameMenuView : View(this@MainActivity) {
         private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
         private val character: Bitmap = BitmapFactory.decodeResource(resources, R.drawable.character)
@@ -44,7 +46,6 @@ class MainActivity : Activity() {
         private var transitionStart = 0L
         private val buttons = mutableListOf<RectF>()
 
-        private enum class Page { MENU, SETTING, GAME }
 
         override fun onDraw(canvas: Canvas) {
             super.onDraw(canvas)
